@@ -72,8 +72,14 @@ function startBossBridge() {
       const target = (entry.reply_to && loadRoutes().byInboxId[entry.reply_to]) || config.bossChannelId;
       const ch = target ? await client.channels.fetch(target) : await ownerDM();
       const msg = formatOutbox(entry, config.ownerId);
+      // Reply to the owner's own message when we know it, so the thread of conversation is visible.
+      const replyTo = entry.reply_to && target ? { messageId: String(entry.reply_to), failIfNotExists: false } : undefined;
       for (const [i, part] of chunk(msg.content).entries()) {
-        await ch.send({ content: part, allowedMentions: i === 0 ? msg.allowedMentions : { users: [] } });
+        await ch.send({
+          content: part,
+          reply: i === 0 ? replyTo : undefined,
+          allowedMentions: i === 0 ? msg.allowedMentions : { users: [], repliedUser: false },
+        });
       }
     },
   });

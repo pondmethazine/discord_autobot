@@ -66,14 +66,15 @@ export function readOutboxSince(dir) {
   return { entries: entries.slice(at + 1), skipped };
 }
 
+// The bot speaks as itself: no "พ่อใหญ่:" label and no ids. The link to the command is shown
+// by posting as a Discord reply to it (see index.js), not as text.
 export function formatOutbox(entry, ownerId) {
   const level = ['info', 'warn', 'alert'].includes(entry.level) ? entry.level : 'info';
   const tag = { info: '', warn: '**[เตือน]** ', alert: '**[ด่วน]** ' }[level];
   const mention = level === 'alert' && ownerId ? `<@${ownerId}> ` : '';
-  const reply = entry.reply_to ? `\n-# ตอบคำสั่ง ${entry.reply_to}` : '';
   return {
-    content: `${mention}**พ่อใหญ่:** ${tag}${String(entry.text ?? '')}${reply}`,
-    allowedMentions: { users: mention ? [ownerId] : [] },
+    content: `${mention}${tag}${String(entry.text ?? '')}`,
+    allowedMentions: { users: mention ? [ownerId] : [], repliedUser: false },
   };
 }
 
