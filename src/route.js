@@ -1,32 +1,30 @@
-// Decides what an owner message means. The bot lives in every channel of GUILD_ID, but those are
-// mostly team channels where the owner also just talks, so a channel message only becomes a task
-// when it @mentions the bot. Inside a thread the bot already owns, every message continues the task.
-// HOME_CHANNEL_ID (optional) keeps the old "every message is a task" behaviour.
+// Decides what a Discord message means. The bot is a relay, it never runs work itself:
+//   - anyone else @mentioning the bot in the server → notify the owner by DM
+//   - the owner's DMs, `!boss <text>`, or the owner @mentioning the bot → a command for พ่อใหญ่
+// Everything else is ignored, so team chat in shared channels is untouched.
 import { parseBossCommand } from './boss.js';
 
-const COMMANDS = new Set(['!help', '!status', '!repos', '!stop', '!close']);
-
 export function stripMention(content, botId) {
-  return String(content || '').replace(new RegExp(`<@!?${botId}>`, 'g'), ' ').replace(/\s+/g, ' ').trim();
+  return String(content || '').replace(new RegExp(`<@!?${botId}>`, 'g'), ' ').replace(/[ \t]+/g, ' ').trim();
 }
 
-// where: { inScope, inHome, inBossChannel, inTaskThread }; mentioned: the bot was @mentioned.
-// Returns { kind: 'ignore' | 'command' | 'boss' | 'new' | 'continue', text }.
-export function routeMessage(content, { botId, mentioned = false, hasFiles = false, where }) {
-  const { inScope, inHome = false, inBossChannel = false, inTaskThread = false } = where;
-  if (!inScope) return { kind: 'ignore' };
+// Returns { kind: 'ignore' | 'help' | 'notify' | 'boss', text }.
+export function routeMessage(content, { botId, isOwner, isDM = false, mentioned = false, inScope = false, inBossChannel = false }) {
   const raw = String(content || '').trim();
   const text = mentioned ? stripMention(raw, botId) : raw;
 
+  if (isDM) {
+    if (!isOwner) return { kind: 'ignore' };
+    if (text === '!help') return { kind: 'help' };
+    const boss = parseBossCommand(text);
+    return { kind: 'boss', text: boss ?? text };
+  }
+  if (!inScope) return { kind: 'ignore' };
+  if (!isOwner) return mentioned ? { kind: 'notify', text } : { kind: 'ignore' };
+
+  if (text === '!help') return { kind: 'help' };
   const boss = parseBossCommand(text, { inBossChannel });
   if (boss !== null) return { kind: 'boss', text: boss };
-  if (COMMANDS.has(text)) return { kind: 'command', text };
-  if (inBossChannel) return { kind: 'ignore' };
-
-  if (inTaskThread) return { kind: 'continue', text };
-  if (inHome || mentioned) {
-    if (!text && !hasFiles) return { kind: 'command', text: '!help' };
-    return { kind: 'new', text };
-  }
+  if (mentioned) return { kind: 'boss', text };
   return { kind: 'ignore' };
 }
