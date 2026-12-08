@@ -11,7 +11,8 @@ import { Store } from './store.js';
 import { runTurn } from './agent.js';
 import { createWorktree, listRepos, parseRepoPrefix } from './repos.js';
 import { chunk, codeBlock, fmtDuration } from './text.js';
-import { parseBossCommand, appendInbox, formatOutbox, startOutboxPoller } from './boss.js';
+import { appendInbox, formatOutbox, startOutboxPoller } from './boss.js';
+import { routeMessage } from './route.js';
 
 assertDiscordConfig();
 const store = new Store(path.join(config.dataDir, 'state.json'));
@@ -205,23 +206,44 @@ function statusReport() {
 }
 
 const HELP = [
-  '**วิธีใช้**',
-  '- พิมพ์งานในห้องนี้ = เปิดเธรดใหม่หนึ่งงาน เช่น `tttc-ocr-lcmd: แก้ DEF-032 ...` (ใส่ชื่อ repo นำหน้าเพื่อเปิด worktree ทันที, ไม่ใส่ก็ได้)',
+  '**วิธีใช้** (บอทฟังทุกห้องในเซิร์ฟเวอร์นี้ แต่รับคำสั่งจากเจ้าของคนเดียว)',
+  '- แท็กบอทพร้อมงานในห้องไหนก็ได้ = เปิดเธรดใหม่หนึ่งงาน เช่น `@บอท tttc-ocr-lcmd: แก้ DEF-032 ...` (ใส่ชื่อ repo นำหน้าเพื่อเปิด worktree ทันที, ไม่ใส่ก็ได้)',
+  '- ข้อความที่ไม่แท็กบอท บอทไม่สนใจ คุยกับทีมได้ตามปกติ',
   '- แนบรูป/PDF ได้ บอทอ่านเอง',
-  '- ตอบในเธรด = สั่งต่องานเดิม · `!stop` หยุด · `!close` ปิดเธรด',
-  '- `!boss <ข้อความ>` ส่งคำสั่งให้ session พ่อใหญ่ใน Claude Desktop (ไม่รันในบอท) คำตอบจะโผล่ในห้องนี้',
+  '- ในเธรดของบอท พิมพ์ต่อได้เลยไม่ต้องแท็ก = สั่งต่องานเดิม · `!stop` หยุด · `!close` ปิดเธรด',
+  '- `!boss <ข้อความ>` ส่งคำสั่งให้ session พ่อใหญ่ใน Claude Desktop (ไม่รันในบอท) คำตอบจะกลับมาที่ห้องเดิม',
   '- `!status` งานทั้งหมด · `!repos` รายชื่อ repo · `!help`',
 ].join('\n');
 
 // ---------- พ่อใหญ่ bridge ----------
-const bossReplyChannelId = () => config.bossChannelId || config.homeChannelId;
+// Replies go back to the channel the command came from (by reply_to); otherwise to BOSS_CHANNEL_ID,
+// HOME_CHANNEL_ID, or the channel the last `!boss` was sent from; with none of those, a DM to the owner.
+const bossRoutesFile = path.join(config.dataDir, 'boss-routes.json');
+function loadBossRoutes() {
+  try { return JSON.parse(fs.readFileSync(bossRoutesFile, 'utf8')); } catch { return { byInboxId: {}, last: null }; }
+}
+function rememberBossRoute(inboxId, channelId) {
+  const r = loadBossRoutes();
+  r.byInboxId[inboxId] = channelId;
+  r.last = channelId;
+  const ids = Object.keys(r.byInboxId);
+  for (const id of ids.slice(0, Math.max(0, ids.length - 500))) delete r.byInboxId[id];
+  fs.mkdirSync(path.dirname(bossRoutesFile), { recursive: true });
+  fs.writeFileSync(`${bossRoutesFile}.tmp`, JSON.stringify(r));
+  fs.renameSync(`${bossRoutesFile}.tmp`, bossRoutesFile);
+}
+function bossReplyChannelId(entry) {
+  const r = loadBossRoutes();
+  return (entry?.reply_to && r.byInboxId[entry.reply_to]) || config.bossChannelId || config.homeChannelId || r.last;
+}
 
 function startBossBridge() {
   startOutboxPoller({
     dir: config.bossDir,
     intervalMs: config.bossPollSec * 1000,
     post: async (entry) => {
-      const ch = await client.channels.fetch(bossReplyChannelId());
+      const target = bossReplyChannelId(entry);
+      const ch = target ? await client.channels.fetch(target) : await (await client.users.fetch(config.ownerId)).createDM();
       const msg = formatOutbox(entry, config.ownerId);
       const parts = chunk(msg.content);
       for (const [i, part] of parts.entries()) {
@@ -229,7 +251,7 @@ function startBossBridge() {
       }
     },
   });
-  console.log(`boss bridge: ${config.bossDir} every ${config.bossPollSec}s → channel ${bossReplyChannelId()}`);
+  console.log(`boss bridge: ${config.bossDir} every ${config.bossPollSec}s`);
 }
 
 // ---------- events ----------
@@ -238,36 +260,40 @@ client.on('messageCreate', async (message) => {
     if (message.author.bot) return;
     if (message.author.id !== config.ownerId) return; // only the owner can drive this bot
     const ch = message.channel;
-    const inHome = ch.id === config.homeChannelId;
-    const inTaskThread = ch.isThread?.() && ch.parentId === config.homeChannelId;
+    const isThread = Boolean(ch.isThread?.());
+    const inHome = Boolean(config.homeChannelId) && ch.id === config.homeChannelId;
     const inBossChannel = Boolean(config.bossChannelId) && ch.id === config.bossChannelId;
-    if (!inHome && !inTaskThread && !inBossChannel) return;
-    const content = message.content.trim();
+    const inScope = message.guildId === config.guildId || inHome || inBossChannel
+      || (isThread && ch.parentId === config.homeChannelId);
+    const inTaskThread = isThread && (Boolean(store.get(ch.id)) || ch.parentId === config.homeChannelId);
+    const route = routeMessage(message.content, {
+      botId: client.user.id,
+      mentioned: message.mentions.users.has(client.user.id),
+      hasFiles: message.attachments.size > 0,
+      where: { inScope, inHome, inBossChannel, inTaskThread },
+    });
+    if (route.kind === 'ignore') return;
+    const content = route.text;
 
-    const bossText = parseBossCommand(content, { inBossChannel });
-    if (bossText !== null) {
+    if (route.kind === 'boss') {
       const files = await saveAttachments(message, 'boss');
-      const text = withAttachments(bossText, files);
-      if (!bossText && !files.length) return void (await message.reply('ใส่ข้อความด้วยคับ เช่น `!boss เช็ค session ที่ค้างอยู่`'));
-      appendInbox(config.bossDir, { id: message.id, from: message.author.id, text });
+      if (!content && !files.length) return void (await message.reply('ใส่ข้อความด้วยคับ เช่น `!boss เช็ค session ที่ค้างอยู่`'));
+      appendInbox(config.bossDir, { id: message.id, from: message.author.id, text: withAttachments(content, files) });
+      rememberBossRoute(message.id, ch.id);
       await message.react('📨').catch(() => {});
-      await message.reply(`-# ส่งให้พ่อใหญ่แล้ว (${message.id}) คำตอบจะมาในห้อง <#${bossReplyChannelId()}>`).catch(() => {});
+      await message.reply(`-# ส่งให้พ่อใหญ่แล้ว (${message.id}) คำตอบจะกลับมาที่นี่`).catch(() => {});
       return;
     }
-    if (inBossChannel) {
+
+    if (route.kind === 'command') {
       if (content === '!help') return void (await message.reply(HELP));
-      return;
-    }
-
-    if (content === '!help') return void (await message.reply(HELP));
-    if (content === '!status') return void (await message.reply(statusReport()));
-    if (content === '!repos') {
-      const repos = listRepos();
-      for (const part of chunk(`${repos.length} repo:\n${repos.join(', ')}`)) await message.reply(part);
-      return;
-    }
-
-    if (inTaskThread) {
+      if (content === '!status') return void (await message.reply(statusReport()));
+      if (content === '!repos') {
+        const repos = listRepos();
+        for (const part of chunk(`${repos.length} repo:\n${repos.join(', ')}`)) await message.reply(part);
+        return;
+      }
+      if (!inTaskThread) return void (await message.reply(`\`${content}\` ใช้ในเธรดงานของบอทคับ`));
       const threadId = ch.id;
       if (content === '!stop') {
         const r = running.get(threadId);
@@ -280,17 +306,17 @@ client.on('messageCreate', async (message) => {
         const wts = (store.get(threadId)?.worktrees || []).map((w) => `- ${w.dir} (${w.branch})`).join('\n');
         await message.reply(`ปิดงานแล้วคับ${wts ? `\nworktree ยังอยู่ ลบเองเมื่อไม่ใช้:\n${wts}` : ''}`);
         await ch.setArchived(true).catch(() => {});
-        return;
       }
-      if (!store.get(threadId)) store.update(threadId, { repo: null, title: ch.name });
+      return;
+    }
+
+    // A mention inside someone else's thread: run the task right there instead of nesting a thread.
+    if (route.kind === 'continue' || (route.kind === 'new' && isThread)) {
+      const threadId = ch.id;
+      if (!store.get(threadId)) store.update(threadId, { repo: null, title: ch.name, channelId: ch.parentId });
       const files = await saveAttachments(message, threadId);
       const prompt = withAttachments(content || '(ดูไฟล์แนบ)', files);
-      if (running.has(threadId)) {
-        pendingInput.set(threadId, [...(pendingInput.get(threadId) || []), prompt]);
-        await message.react('⏳');
-        return;
-      }
-      if (waitQueue.some((j) => j.threadId === threadId)) {
+      if (running.has(threadId) || waitQueue.some((j) => j.threadId === threadId)) {
         pendingInput.set(threadId, [...(pendingInput.get(threadId) || []), prompt]);
         await message.react('⏳');
         return;
@@ -299,12 +325,11 @@ client.on('messageCreate', async (message) => {
       return;
     }
 
-    // New task in the home channel.
-    if (!content && !message.attachments.size) return;
+    // New task: open a thread on the message.
     const { repo, text } = parseRepoPrefix(content);
     const title = (text || content || 'งานใหม่').split('\n')[0].slice(0, 90);
     const thread = await message.startThread({ name: repo ? `[${repo}] ${title}`.slice(0, 100) : title });
-    const record = { repo, title, status: 'queued' };
+    const record = { repo, title, status: 'queued', channelId: ch.id };
     if (repo) {
       try {
         const wt = await createWorktree(repo, thread.id);
@@ -337,19 +362,20 @@ client.on('interactionCreate', async (interaction) => {
 });
 
 client.once('clientReady', async () => {
-  console.log(`logged in as ${client.user.tag}; home channel ${config.homeChannelId}; repos root ${config.reposRoot}`);
-  const home = await client.channels.fetch(config.homeChannelId).catch(() => null);
-  if (!home || home.type !== ChannelType.GuildText) {
-    console.error(`HOME_CHANNEL_ID ${config.homeChannelId} is not a text channel the bot can see`);
-    return;
-  }
+  const guild = await client.guilds.fetch(config.guildId).catch(() => null);
+  if (!guild) console.error(`GUILD_ID ${config.guildId} is not a server the bot is in`);
+  console.log(`logged in as ${client.user.tag}; server ${guild?.name || config.guildId}; home ${config.homeChannelId || '-'}; repos root ${config.reposRoot}`);
   // Turns that were running when the process died cannot be resumed mid-flight; say so in each thread.
   for (const t of store.all().filter((x) => x.status === 'running' || x.status === 'queued')) {
     store.update(t.threadId, { status: 'interrupted' });
     const th = await client.channels.fetch(t.threadId).catch(() => null);
     th?.send(`<@${config.ownerId}> บอทรีสตาร์ทระหว่างทำงานนี้ งานหยุดกลางทาง ตอบในเธรดนี้เพื่อให้ทำต่อจากเดิมคับ`).catch(() => {});
   }
-  await home.send(`ออนไลน์แล้วคับ · พิมพ์ \`!help\` ดูวิธีใช้`).catch(() => {});
+  if (config.homeChannelId) {
+    const home = await client.channels.fetch(config.homeChannelId).catch(() => null);
+    if (home?.type === ChannelType.GuildText) await home.send('ออนไลน์แล้วคับ · พิมพ์ `!help` ดูวิธีใช้').catch(() => {});
+    else console.error(`HOME_CHANNEL_ID ${config.homeChannelId} is not a text channel the bot can see`);
+  }
   startBossBridge();
 });
 

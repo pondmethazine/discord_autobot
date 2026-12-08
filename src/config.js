@@ -31,6 +31,10 @@ export const config = {
   //   right-click yourself → Copy User ID → OWNER_ID=...
   //   right-click the private channel the bot should listen in → Copy Channel ID → HOME_CHANNEL_ID=...
   ownerId: process.env.OWNER_ID || '',
+  // The server the bot works in: owner messages that @mention the bot in any of its channels become tasks.
+  // TODO[human]: right-click the server icon → Copy Server ID → GUILD_ID=...
+  guildId: process.env.GUILD_ID || '',
+  // Optional: a channel where every owner message is a task without @mentioning the bot.
   homeChannelId: process.env.HOME_CHANNEL_ID || '',
 
   // Where your repos live. The bot can work in any git repo directly under this folder.
@@ -56,9 +60,9 @@ export const config = {
 };
 
 export function assertDiscordConfig() {
-  const missing = ['discordToken', 'ownerId', 'homeChannelId'].filter((k) => !config[k]);
+  const missing = ['discordToken', 'ownerId', 'guildId'].filter((k) => !config[k]);
   if (missing.length) {
-    const env = { discordToken: 'DISCORD_TOKEN', ownerId: 'OWNER_ID', homeChannelId: 'HOME_CHANNEL_ID' };
+    const env = { discordToken: 'DISCORD_TOKEN', ownerId: 'OWNER_ID', guildId: 'GUILD_ID' };
     throw new Error(`Missing in .env: ${missing.map((k) => env[k]).join(', ')} (see .env.example)`);
   }
 }
