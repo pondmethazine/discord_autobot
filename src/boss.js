@@ -66,14 +66,14 @@ export function readOutboxSince(dir) {
   return { entries: entries.slice(at + 1), skipped };
 }
 
-// The bot is a messenger, not พ่อใหญ่: the text is พ่อใหญ่'s, marked as relayed in a small footer.
-// No ids; the link to the command is a Discord reply to it (see index.js).
+// In Discord the bot *is* พ่อใหญ่ (the Desktop session writes the words, the bot is its voice),
+// so the text goes out as is. No ids; the link to the command is a Discord reply to it (see index.js).
 export function formatOutbox(entry, ownerId) {
   const level = ['info', 'warn', 'alert'].includes(entry.level) ? entry.level : 'info';
   const tag = { info: '', warn: '**[เตือน]** ', alert: '**[ด่วน]** ' }[level];
   const mention = level === 'alert' && ownerId ? `<@${ownerId}> ` : '';
   return {
-    content: `${mention}${tag}${String(entry.text ?? '')}\n-# ส่งต่อจากพ่อใหญ่`,
+    content: `${mention}${tag}${String(entry.text ?? '')}`,
     allowedMentions: { users: mention ? [ownerId] : [], repliedUser: false },
   };
 }

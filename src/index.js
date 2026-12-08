@@ -1,5 +1,5 @@
-// Discord relay between the owner, their team, and the "พ่อใหญ่" session in Claude Desktop.
-// The bot never runs work itself (see src/route.js):
+// พ่อใหญ่'s voice on Discord. The thinking happens in the pinned "พ่อใหญ่" session in Claude Desktop;
+// this process only carries messages and never runs work itself (see src/route.js):
 //   someone tags the bot   → DM the owner with who/where/what and a jump link
 //   owner DMs the bot      → append to พ่อใหญ่'s inbox (a reply to a notification carries its context)
 //   พ่อใหญ่ writes outbox  → posted back to the owner (DM, or the channel the command came from)
@@ -22,11 +22,10 @@ const client = new Client({
 });
 
 const HELP = [
-  '**วิธีใช้** — บอทเป็นตัวรับส่งข้อความ ไม่ทำงานเอง',
-  '- มีคนแท็กบอทในเซิร์ฟเวอร์ → บอท DM แจ้งเจ้าของ พร้อมลิงก์ไปที่ข้อความ',
-  '- เจ้าของ **reply** DM แจ้งเตือนนั้น = สั่งพ่อใหญ่ (ส่งเรื่องต้นทางไปให้ด้วย)',
-  '- เจ้าของพิมพ์ DM หาบอทเฉย ๆ, `!boss <ข้อความ>` หรือแท็กบอทในห้อง = สั่งพ่อใหญ่',
-  '- พ่อใหญ่ตอบกลับมาทาง DM (หรือห้องที่สั่งมา)',
+  '**พ่อใหญ่** — คุมเครื่องและทุก session ใน Claude Desktop',
+  '- มีคนแท็กพ่อใหญ่ในเซิร์ฟเวอร์ → แจ้งเจ้าของทาง DM พร้อมลิงก์ไปที่ข้อความ',
+  '- เจ้าของ **reply** แจ้งเตือนนั้น หรือพิมพ์ DM มาเฉย ๆ = สั่งงาน',
+  '- แท็กพ่อใหญ่ในห้องก็สั่งได้ แต่คนในห้องจะเห็นคำตอบด้วย',
 ].join('\n');
 
 // ---------- attachments (owner's files for พ่อใหญ่) ----------
@@ -93,11 +92,11 @@ async function notifyOwner(message, text) {
   const who = message.member?.displayName || message.author.globalName || message.author.username;
   const files = [...message.attachments.values()].map((a) => `- ${a.name}: ${a.url}`);
   const body = [
-    `**${who}** แท็กบอทใน <#${message.channelId}> (${message.guild?.name || ''})`,
+    `**${who}** แท็กพ่อใหญ่ใน <#${message.channelId}> (${message.guild?.name || ''})`,
     quote(text),
     files.length ? `ไฟล์แนบ:\n${files.join('\n')}` : '',
     message.url,
-    '-# reply ข้อความนี้เพื่อสั่งพ่อใหญ่',
+    '-# reply ข้อความนี้เพื่อสั่งงาน',
   ].filter(Boolean).join('\n');
   const dm = await ownerDM();
   for (const part of chunk(body)) await dm.send({ content: part, allowedMentions: { parse: [] } });

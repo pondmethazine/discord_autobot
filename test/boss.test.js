@@ -59,19 +59,19 @@ test('readOutboxSince skips unreadable lines without blocking later ones', () =>
   assert.equal(skipped.length, 2);
 });
 
-test('formatOutbox relays พ่อใหญ่ with a footer, no ids; mentions the owner only for alert', () => {
+test('formatOutbox posts พ่อใหญ่\'s text as is, no ids; mentions the owner only for alert', () => {
   const info = formatOutbox({ id: '1', level: 'info', text: 'เสร็จแล้ว', reply_to: '111' }, '42');
-  assert.equal(info.content, 'เสร็จแล้ว\n-# ส่งต่อจากพ่อใหญ่');
+  assert.equal(info.content, 'เสร็จแล้ว');
   assert.deepEqual(info.allowedMentions.users, []);
 
   const warn = formatOutbox({ id: '2', level: 'warn', text: 'disk เหลือน้อย', reply_to: '111' }, '42');
-  assert.equal(warn.content, '**[เตือน]** disk เหลือน้อย\n-# ส่งต่อจากพ่อใหญ่');
+  assert.equal(warn.content, '**[เตือน]** disk เหลือน้อย');
 
   const alert = formatOutbox({ id: '3', level: 'alert', text: 'prod ล่ม' }, '42');
-  assert.equal(alert.content, '<@42> **[ด่วน]** prod ล่ม\n-# ส่งต่อจากพ่อใหญ่');
+  assert.equal(alert.content, '<@42> **[ด่วน]** prod ล่ม');
   assert.deepEqual(alert.allowedMentions.users, ['42']);
 
-  assert.ok(formatOutbox({ id: '4', level: 'weird', text: 't' }, '42').content.startsWith('t\n'));
+  assert.equal(formatOutbox({ id: '4', level: 'weird', text: 't' }, '42').content, 't');
 });
 
 test('pumpOutbox posts new entries in order and advances the cursor only after a successful post', async () => {
