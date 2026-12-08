@@ -68,12 +68,19 @@ export function readOutboxSince(dir) {
 
 // In Discord the bot *is* พ่อใหญ่ (the Desktop session writes the words, the bot is its voice),
 // so the text goes out as is. No ids; the link to the command is a Discord reply to it (see index.js).
+// The owner doesn't want the crown in replies; พ่อใหญ่ likes to sign with it, so drop it here.
+const stripCrown = (t) => String(t ?? '')
+  .replace(/[ \t]*\u{1F451}[ \t]*/gu, ' ')
+  .replace(/[ \t]{2,}/g, ' ')
+  .replace(/^[ \t]+|[ \t]+$/gm, '')
+  .trim();
+
 export function formatOutbox(entry, ownerId) {
   const level = ['info', 'warn', 'alert'].includes(entry.level) ? entry.level : 'info';
   const tag = { info: '', warn: '**[เตือน]** ', alert: '**[ด่วน]** ' }[level];
   const mention = level === 'alert' && ownerId ? `<@${ownerId}> ` : '';
   return {
-    content: `${mention}${tag}${String(entry.text ?? '')}`,
+    content: `${mention}${tag}${stripCrown(entry.text)}`,
     allowedMentions: { users: mention ? [ownerId] : [], repliedUser: false },
   };
 }

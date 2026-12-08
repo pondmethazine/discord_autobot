@@ -72,6 +72,9 @@ test('formatOutbox posts พ่อใหญ่\'s text as is, no ids; mentions t
   assert.deepEqual(alert.allowedMentions.users, ['42']);
 
   assert.equal(formatOutbox({ id: '4', level: 'weird', text: 't' }, '42').content, 't');
+  assert.equal(formatOutbox({ id: '5', text: 'อยู่คับ 👑 พิมพ์คำสั่งมาได้เลย' }, '42').content, 'อยู่คับ พิมพ์คำสั่งมาได้เลย');
+  assert.equal(formatOutbox({ id: '6', text: '👑 สวัสดี\nบรรทัดสอง ✅' }, '42').content, 'สวัสดี\nบรรทัดสอง ✅');
+  assert.equal(formatOutbox({ id: '7', text: 'ก\n👑 ข' }, '42').content, 'ก\nข', 'line breaks survive');
 });
 
 test('pumpOutbox posts new entries in order and advances the cursor only after a successful post', async () => {
